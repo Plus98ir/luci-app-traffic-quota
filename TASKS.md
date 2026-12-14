@@ -1,7 +1,10 @@
 # TASKS
 
 ## Now
-- [release](docs/tasks/release/README.md) — v1.0.0: repo, site page, feed, install on Sadeq's router (T1–T3)
+-
+
+## Done
+- [release](docs/tasks/release/README.md) — v1.0.0 released + installed on Sadeq's router (2026-12-14)
 
 ## Next
 - Check a real day / month rollover and counting with PassWall ON (OpenWrt-Router T4)
