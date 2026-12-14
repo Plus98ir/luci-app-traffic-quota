@@ -1,0 +1,6 @@
+#!/bin/sh
+# Start counting right after install. Nobody is limited until devices are
+# added on the page (apply_to_unlisted is 0 in the shipped config).
+/etc/init.d/tquota enable
+/etc/init.d/tquota restart
+exit 0

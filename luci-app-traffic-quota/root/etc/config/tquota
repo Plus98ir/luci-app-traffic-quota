@@ -1,0 +1,9 @@
+
+config settings 'settings'
+	option enabled '1'
+	option day_gb '5'
+	option month_gb '20'
+	option action 'throttle'
+	option rate_kbit '512'
+	option apply_to_unlisted '0'
+	option interval '15'

@@ -1,0 +1,17 @@
+{
+	"luci-app-traffic-quota": {
+		"description": "Grant access to the traffic quota page",
+		"read": {
+			"file": {
+				"/tmp/tquota/status.json": [ "read" ]
+			},
+			"uci": [ "tquota", "dhcp", "firewall" ]
+		},
+		"write": {
+			"file": {
+				"/usr/sbin/tquota reset *": [ "exec" ]
+			},
+			"uci": [ "tquota" ]
+		}
+	}
+}

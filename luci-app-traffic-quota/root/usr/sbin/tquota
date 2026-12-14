@@ -1,0 +1,457 @@
+#!/usr/bin/ucode
+// tquota - per-device traffic quota for OpenWrt (nftables).
+// Counts each LAN IPv4 host's internet traffic (both directions, also traffic
+// that a local proxy like PassWall/xray handles), adds it up per MAC for the
+// current day and month, and throttles or blocks devices over their limit.
+//
+// Usage: tquota daemon | reset <device-section|MAC> | save | status
+'use strict';
+
+import * as fs from 'fs';
+import { cursor } from 'uci';
+
+const RUN = '/tmp/tquota';
+const REQ = RUN + '/req';
+const USAGE_TMP = RUN + '/usage.json';
+const USAGE_SAVE = '/etc/tquota.usage.json';
+const STATUS = RUN + '/status.json';
+const TABLE = 'tquota';
+const GiB = 1073741824;
+const SAVE_EVERY = 900;	// seconds between flash writes of the usage file
+
+function sh(cmd) {
+	let p = fs.popen(cmd, 'r');
+	if (!p) return null;
+	let out = p.read('all');
+	p.close();
+	return out;
+}
+
+function readjson(file) {
+	let s = fs.readfile(file);
+	if (!s) return null;
+	try { return json(s); } catch (e) { return null; }
+}
+
+function writejson(file, data) {
+	fs.writefile(file + '.tmp', sprintf('%J', data));
+	fs.rename(file + '.tmp', file);
+}
+
+function num(v, dflt) {
+	if (v == null || v == '') return dflt;
+	let n = +v;
+	return (n == n) ? n : dflt;	// NaN check
+}
+
+function ip2int(ip) {
+	let p = match(ip, /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+	if (!p) return null;
+	return (((+p[1]) << 24) | ((+p[2]) << 16) | ((+p[3]) << 8) | (+p[4])) & 0xffffffff;
+}
+
+function int2ip(n) {
+	return sprintf('%d.%d.%d.%d', (n >> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255);
+}
+
+// LAN IPv4 network from uci (CIDR "a.b.c.d/nn" or ipaddr + netmask).
+function lan_net(c) {
+	let ip = c.get('network', 'lan', 'ipaddr');
+	if (type(ip) == 'array') ip = ip[0];
+	if (!ip) return null;
+	let pfx = 24, m = match(ip, /^([0-9.]+)\/(\d+)$/);
+	if (m) {
+		ip = m[1]; pfx = +m[2];
+	} else {
+		let nm = ip2int(c.get('network', 'lan', 'netmask') || '255.255.255.0');
+		pfx = 0;
+		while (pfx < 32 && (nm & (0x80000000 >> pfx))) pfx++;
+	}
+	let mask = (0xffffffff << (32 - pfx)) & 0xffffffff;
+	let base = ip2int(ip) & mask;
+	return { router: ip, base, mask, pfx, cidr: int2ip(base) + '/' + pfx };
+}
+
+function conf() {
+	let c = cursor();
+	let s = c.get_all('tquota', 'settings') || {};
+	let g = {
+		enabled: s.enabled != '0',
+		day_gb: num(s.day_gb, 5),
+		month_gb: num(s.month_gb, 20),
+		action: (s.action == 'block') ? 'block' : 'throttle',
+		rate_kbit: num(s.rate_kbit, 512),
+		unlisted: s.apply_to_unlisted != '0',
+		offset: num(s.utc_offset, null),	// null = router time zone
+		interval: num(s.interval, 15),
+		lan: s.lan || c.get('network', 'lan', 'device') || 'br-lan'
+	};
+	if (g.rate_kbit < 8) g.rate_kbit = 8;
+	if (g.interval < 5) g.interval = 5;
+	let devs = [];
+	c.foreach('tquota', 'device', (d) => {
+		let macs = d.mac;
+		if (type(macs) != 'array') macs = macs ? [ macs ] : [];
+		let a = d.action;
+		push(devs, {
+			id: d['.name'],
+			name: d.name || d['.name'],
+			macs: map(macs, (m) => uc(trim(m))),
+			limit: d.enabled != '0',
+			day_gb: num(d.day_gb, g.day_gb),
+			month_gb: num(d.month_gb, g.month_gb),
+			action: (a == 'block' || a == 'throttle') ? a : g.action
+		});
+	});
+	return { g, devs, net: lan_net(c) };
+}
+
+// ---------- nftables ----------
+// Counting: dynamic sets with a counter per address (v4 + v6, any LAN size).
+// Upload limits match the MAC (covers v4, v6 and new privacy addresses);
+// download limits match the device's current addresses.
+
+function table_text(C) {
+	let n = C.net, lan = C.g.lan;
+	let bps = int(C.g.rate_kbit * 1000 / 8);
+	let dyn4 = 'type ipv4_addr; size 65535; flags dynamic,timeout; timeout 1h; counter;';
+	let dyn6 = 'type ipv6_addr; size 65535; flags dynamic,timeout; timeout 1h; counter;';
+	let lim = sprintf('limit rate over %d bytes/second burst %d bytes', bps, bps);
+	return 'table inet ' + TABLE + ' {}\ndelete table inet ' + TABLE + '\n' +
+		'table inet ' + TABLE + ' {\n' +
+		'  set u4 { ' + dyn4 + ' }\n  set d4 { ' + dyn4 + ' }\n' +
+		'  set u6 { ' + dyn6 + ' }\n  set d6 { ' + dyn6 + ' }\n' +
+		'  set lan6 { type ipv6_addr; flags interval; elements = { fe80::/10, ff00::/8 } }\n' +
+		'  set blk_mac { type ether_addr; }\n  set thr_mac { type ether_addr; }\n' +
+		'  set blk4 { type ipv4_addr; }\n  set thr4 { type ipv4_addr; }\n' +
+		'  set blk6 { type ipv6_addr; }\n  set thr6 { type ipv6_addr; }\n' +
+		'  set lim_u { type ether_addr; size 4096; flags dynamic,timeout; timeout 1m; }\n' +
+		'  set lim_d4 { type ipv4_addr; size 4096; flags dynamic,timeout; timeout 1m; }\n' +
+		'  set lim_d6 { type ipv6_addr; size 4096; flags dynamic,timeout; timeout 1m; }\n' +
+		'  chain pre {\n    type filter hook prerouting priority -300; policy accept;\n' +
+		sprintf('    iifname "%s" jump up\n  }\n', lan) +
+		'  chain up {\n' +
+		(n ? sprintf('    ip daddr %s return\n', n.cidr) : '') +
+		'    ip6 daddr @lan6 return\n' +
+		'    ether saddr @blk_mac drop\n' +
+		'    ether saddr @thr_mac update @lim_u { ether saddr ' + lim + ' } drop\n' +
+		'    update @u4 { ip saddr }\n    update @u6 { ip6 saddr }\n  }\n' +
+		'  chain post {\n    type filter hook postrouting priority 300; policy accept;\n' +
+		sprintf('    oifname "%s" jump dn\n  }\n', lan) +
+		'  chain dn {\n' +
+		(n ? sprintf('    ip saddr %s return\n', n.cidr) : '') +
+		'    ip6 saddr @lan6 return\n' +
+		'    ip daddr @blk4 drop\n    ip6 daddr @blk6 drop\n' +
+		'    ip daddr @thr4 update @lim_d4 { ip daddr ' + lim + ' } drop\n' +
+		'    ip6 daddr @thr6 update @lim_d6 { ip6 daddr ' + lim + ' } drop\n' +
+		'    update @d4 { ip daddr }\n    update @d6 { ip6 daddr }\n  }\n}\n';
+}
+
+function nft_file(text) {
+	fs.writefile(RUN + '/apply.nft', text);
+	let out = sh('nft -f ' + RUN + '/apply.nft 2>&1');
+	return out ? trim(out) : '';
+}
+
+function table_drop() {
+	sh('nft delete table inet ' + TABLE + ' 2>/dev/null');
+}
+
+// Read and zero the per-address counters -> { addr: { u: bytes, d: bytes } }
+function counters_take() {
+	let res = {};
+	for (let set in [ 'u4', 'd4', 'u6', 'd6' ]) {
+		let out = sh('nft -j reset set inet ' + TABLE + ' ' + set + ' 2>/dev/null');
+		if (!out) continue;
+		let j;
+		try { j = json(out); } catch (e) { continue; }
+		let dir = substr(set, 0, 1);
+		for (let o in (j?.nftables || [])) {
+			for (let e in (o.set?.elem || [])) {
+				let el = e.elem;
+				let b = el?.counter?.bytes;
+				if (!b || type(el.val) != 'string') continue;
+				res[el.val] ??= { u: 0, d: 0 };
+				res[el.val][dir] += b;
+			}
+		}
+	}
+	return res;
+}
+
+// LAN IPv6 prefixes (traffic to/from them is local, not counted)
+function lan6_prefixes(C) {
+	let out = sh('ubus call network.interface.lan status 2>/dev/null');
+	let p = [];
+	let j;
+	try { j = json(out || '{}'); } catch (e) { j = {}; }
+	for (let a in (j['ipv6-prefix-assignment'] || []))
+		if (a.address && a.mask) push(p, a.address + '/' + a.mask);
+	for (let a in (j['ipv6-address'] || []))
+		if (a.address) push(p, a.address + '/128');
+	return sort(p);
+}
+
+// ---------- hosts ----------
+
+function hosts_read(net, lan) {
+	let ipmac = {}, names = {};
+	let leases = fs.readfile('/tmp/dhcp.leases') || '';
+	for (let l in split(leases, '\n')) {
+		let f = split(trim(l), /\s+/);
+		if (length(f) < 4) continue;
+		let mac = uc(f[1]);
+		ipmac[f[2]] = mac;
+		if (f[3] != '*') names[mac] = f[3];
+	}
+	let c = cursor();
+	c.foreach('dhcp', 'host', (h) => {
+		let macs = h.mac;
+		if (type(macs) != 'array') macs = macs ? split(macs, /\s+/) : [];
+		for (let m in macs)
+			if (h.name) names[uc(m)] = h.name;
+	});
+	// ARP is the most current IP -> MAC mapping
+	let online = {};
+	let arp = fs.readfile('/proc/net/arp') || '';
+	for (let l in slice(split(arp, '\n'), 1)) {
+		let f = split(trim(l), /\s+/);
+		if (length(f) < 6 || f[2] == '0x0' || f[3] == '00:00:00:00:00:00') continue;
+		ipmac[f[0]] = uc(f[3]);
+		online[uc(f[3])] = true;
+	}
+	// keep LAN addresses only (no WAN-side neighbours)
+	if (net)
+		for (let ip in keys(ipmac)) {
+			let n = ip2int(ip);
+			if (n == null || (n & net.mask) != net.base) delete ipmac[ip];
+		}
+	// IPv6 neighbours on the LAN bridge
+	let n6 = sh('ip -6 neigh show dev ' + lan + ' 2>/dev/null') || '';
+	for (let l in split(n6, '\n')) {
+		let m = match(l, /^([0-9a-fA-F:]+) .*lladdr ([0-9a-fA-F:]{17})/);
+		if (!m || match(m[1], /^fe80:/i)) continue;
+		ipmac[m[1]] = uc(m[2]);
+		if (!match(l, /FAILED|INCOMPLETE/)) online[uc(m[2])] = true;
+	}
+	return { ipmac, names, online };
+}
+
+// ---------- usage ----------
+
+function keys_now(C) {
+	let t = (C.g.offset == null) ? localtime(time()) : gmtime(time() + C.g.offset * 60);
+	return {
+		day: sprintf('%04d-%02d-%02d', t.year, t.mon, t.mday),
+		month: sprintf('%04d-%02d', t.year, t.mon)
+	};
+}
+
+function rec_roll(r, k) {
+	if (r.tu == null) { r.tu = r.mu || 0; r.td = r.md || 0; }	// total since start
+	if (r.day != k.day) { r.day = k.day; r.du = 0; r.dd = 0; }
+	if (r.month != k.month) { r.month = k.month; r.mu = 0; r.md = 0; }
+}
+
+function usage_save(st) {
+	writejson(USAGE_SAVE, st.usage);
+	st.saved = time();
+}
+
+function requests(st, C) {
+	let list = fs.lsdir(REQ) || [];
+	for (let f in list) {
+		fs.unlink(REQ + '/' + f);
+		let m = match(f, /^reset-(.+)$/);
+		if (!m) continue;
+		let target = replace(m[1], /-/g, ':');
+		let macs = [];
+		for (let d in C.devs)
+			if (d.id == m[1]) macs = d.macs;
+		if (!length(macs) && match(target, /^[0-9A-Fa-f:]{17}$/))
+			macs = [ uc(target) ];
+		for (let mac in macs)
+			if (st.usage[mac]) {
+				let r = st.usage[mac];
+				r.du = r.dd = r.mu = r.md = 0;
+			}
+	}
+}
+
+// ---------- one cycle ----------
+
+function tick(st) {
+	let C = conf();
+	if (!C.g.enabled) {
+		if (st.sig) { table_drop(); st.sig = null; st.sets = null; }
+		writejson(STATUS, { enabled: false, updated: time() });
+		return C;
+	}
+
+	let sig = (C.net ? C.net.cidr : '-') + '|' + C.g.rate_kbit + '|' + C.g.lan;
+	let delta = {};
+	if (st.sig == sig) {
+		delta = counters_take();
+	} else {
+		if (st.sig) delta = counters_take();	// keep what was counted so far
+		let err = nft_file(table_text(C));
+		if (err != '') {
+			warn('tquota: nft table failed: ' + err + '\n');
+			writejson(STATUS, { enabled: true, error: err, updated: time() });
+			st.sig = null;
+			return C;
+		}
+		st.sig = sig;
+		st.sets = null;
+		st.lan6 = null;
+	}
+
+	let p6 = lan6_prefixes(C);
+	if (join(',', p6) != st.lan6) {
+		let t = 'flush set inet ' + TABLE + ' lan6\nadd element inet ' + TABLE + ' lan6 { fe80::/10, ff00::/8' +
+			(length(p6) ? ', ' + join(', ', p6) : '') + ' }\n';
+		if (nft_file(t) == '') st.lan6 = join(',', p6);
+	}
+
+	let H = hosts_read(C.net, C.g.lan);
+	let k = keys_now(C);
+
+	for (let ip, b in delta) {
+		let mac = H.ipmac[ip];
+		if (!mac) continue;
+		st.usage[mac] ??= { day: k.day, month: k.month, du: 0, dd: 0, mu: 0, md: 0, tu: 0, td: 0 };
+		let r = st.usage[mac];
+		rec_roll(r, k);
+		r.du += b.u; r.dd += b.d; r.mu += b.u; r.md += b.d;
+		r.tu = (r.tu || 0) + b.u; r.td = (r.td || 0) + b.d;
+	}
+	let present = {}, stale = [];
+	for (let ip, mac in H.ipmac) present[mac] = true;
+	for (let mac, r in st.usage) {
+		rec_roll(r, k);
+		if (r.mu + r.md == 0 && !(r.tu || r.td) && !H.names[mac] && !present[mac])
+			push(stale, mac);
+	}
+	for (let mac in stale) delete st.usage[mac];
+
+	requests(st, C);
+
+	// MAC -> current IPs
+	let macips = {};
+	for (let ip, mac in H.ipmac) {
+		macips[mac] ??= [];
+		push(macips[mac], ip);
+	}
+
+	// groups: listed devices, then (optionally limited) unlisted MACs
+	let groups = [], listed = {};
+	for (let d in C.devs) {
+		for (let m in d.macs) listed[m] = true;
+		push(groups, { id: d.id, name: d.name, macs: d.macs, listed: true,
+			limit: d.limit, day_gb: d.day_gb, month_gb: d.month_gb, action: d.action });
+	}
+	// unlisted: shown when online now or used something this month
+	let seen = {};
+	for (let mac, r in st.usage) if (r.mu + r.md > 0) seen[mac] = true;
+	for (let mac in keys(H.online)) if (mac in values(H.ipmac)) seen[mac] = true;
+	for (let mac in sort(keys(seen))) {
+		if (listed[mac]) continue;
+		push(groups, { id: replace(mac, /:/g, '-'), name: H.names[mac] || mac, macs: [ mac ], listed: false,
+			limit: C.g.unlisted, day_gb: C.g.day_gb, month_gb: C.g.month_gb, action: C.g.action });
+	}
+
+	let blk = [], thr = [], bmac = [], tmac = [], out = [];
+	for (let g in groups) {
+		let day = 0, month = 0, total = 0, ips = [], hosts = [];
+		for (let mac in g.macs) {
+			let r = st.usage[mac];
+			if (r) { day += r.du + r.dd; month += r.mu + r.md; total += (r.tu || 0) + (r.td || 0); }
+			for (let ip in (macips[mac] || [])) push(ips, ip);
+			let mips = macips[mac] || [];
+			push(hosts, { mac, ip: filter(mips, (x) => index(x, ':') < 0)[0] || mips[0], name: H.names[mac] });
+		}
+		let over_day = g.limit && g.day_gb > 0 && day >= g.day_gb * GiB;
+		let over_month = g.limit && g.month_gb > 0 && month >= g.month_gb * GiB;
+		let state = !g.limit ? 'nolimit' : ((over_day || over_month) ? g.action : 'ok');
+		if (state == 'block') { for (let ip in ips) push(blk, ip); for (let m in g.macs) push(bmac, m); }
+		if (state == 'throttle') { for (let ip in ips) push(thr, ip); for (let m in g.macs) push(tmac, m); }
+		push(out, { id: g.id, name: g.name, listed: g.listed, hosts, day, month, total,
+			day_limit: g.limit ? g.day_gb * GiB : 0, month_limit: g.limit ? g.month_gb * GiB : 0,
+			state, reason: over_month ? 'month' : (over_day ? 'day' : null) });
+	}
+
+	let sets = join(',', sort(blk)) + '|' + join(',', sort(thr)) + '|' + join(',', sort(bmac)) + '|' + join(',', sort(tmac));
+	if (sets != st.sets) {
+		let v4 = (l) => filter(l, (x) => index(x, ':') < 0), v6 = (l) => filter(l, (x) => index(x, ':') >= 0);
+		let t = '';
+		for (let pair in [ [ 'blk4', v4(blk) ], [ 'thr4', v4(thr) ], [ 'blk6', v6(blk) ], [ 'thr6', v6(thr) ],
+		                   [ 'blk_mac', bmac ], [ 'thr_mac', tmac ] ]) {
+			t += 'flush set inet ' + TABLE + ' ' + pair[0] + '\n';
+			if (length(pair[1])) t += 'add element inet ' + TABLE + ' ' + pair[0] + ' { ' + join(', ', pair[1]) + ' }\n';
+		}
+		let err = nft_file(t);
+		if (err == '') st.sets = sets;
+		else warn('tquota: set update failed: ' + err + '\n');
+	}
+
+	writejson(USAGE_TMP, st.usage);
+	if (time() - st.saved >= SAVE_EVERY || k.day != st.lastday) {
+		usage_save(st);
+		st.lastday = k.day;
+	}
+
+	writejson(STATUS, {
+		enabled: true, updated: time(), day: k.day, month: k.month,
+		interval: C.g.interval, rate_kbit: C.g.rate_kbit, devices: out
+	});
+	return C;
+}
+
+// ---------- commands ----------
+
+let cmd = ARGV[0];
+
+if (cmd == 'daemon') {
+	fs.mkdir(RUN);
+	fs.mkdir(REQ);
+	let st = {
+		usage: readjson(USAGE_TMP) || readjson(USAGE_SAVE) || {},
+		sig: null, sets: null, saved: time(), lastday: null
+	};
+	let stop = false;
+	signal('TERM', () => { stop = true; });
+	signal('INT', () => { stop = true; });
+	while (!stop) {
+		let C = tick(st);
+		for (let i = 0; i < C.g.interval * 2 && !stop; i++) {
+			sleep(500);
+			if (length(fs.lsdir(REQ) || [])) break;	// reset request -> act now
+		}
+	}
+	if (st.sig) tick(st);	// final count before the table goes away
+	usage_save(st);
+	table_drop();
+	exit(0);
+}
+else if (cmd == 'reset' && ARGV[1]) {
+	fs.mkdir(RUN);
+	fs.mkdir(REQ);
+	let id = replace(ARGV[1], /:/g, '-');
+	if (!match(id, /^[A-Za-z0-9_-]+$/)) { warn('bad id\n'); exit(1); }
+	fs.writefile(REQ + '/reset-' + id, '');
+	// wait until the daemon has picked it up (max 3 s)
+	for (let i = 0; i < 30 && fs.access(REQ + '/reset-' + id); i++)
+		sleep(100);
+	print('ok\n');
+}
+else if (cmd == 'save') {
+	let u = readjson(USAGE_TMP);
+	if (u) writejson(USAGE_SAVE, u);
+}
+else if (cmd == 'status') {
+	print(fs.readfile(STATUS) || '{}', '\n');
+}
+else {
+	warn('usage: tquota daemon | reset <device-section|MAC> | save | status\n');
+	exit(1);
+}

@@ -1,0 +1,13 @@
+{
+	"admin/services/tquota": {
+		"title": "Traffic Quota",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "tquota"
+		},
+		"depends": {
+			"acl": [ "luci-app-traffic-quota" ]
+		}
+	}
+}

@@ -1,0 +1,142 @@
+name: Build
+
+# Builds the package for OpenWrt 25.12+ (apk) and 24.10 (ipk).
+# Signing and the package feed are done by Plus98ir/luci-theme-corenet
+# (shared CoreNet feed): its "Feed" workflow picks up each new release.
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PKG: luci-app-traffic-quota
+
+jobs:
+  apk:
+    name: apk (OpenWrt 25.12+)
+    runs-on: ubuntu-24.04
+    env:
+      OPENWRT_VERSION: "25.12.6"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download OpenWrt SDK
+        run: |
+          base="https://downloads.openwrt.org/releases/${OPENWRT_VERSION}/targets/x86/64"
+          sdk=$(curl -fsSL "$base/sha256sums" | grep -o 'openwrt-sdk-[^ ]*\.tar\.zst' | head -1)
+          echo "SDK: $sdk"
+          curl -fsSL "$base/$sdk" -o sdk.tar.zst
+          mkdir sdk
+          tar --zstd -xf sdk.tar.zst -C sdk --strip-components=1
+
+      - name: Build package
+        working-directory: sdk
+        run: |
+          ./scripts/feeds update base luci
+          ./scripts/feeds install luci-base
+          cp -r ../$PKG package/
+          make defconfig
+          make package/$PKG/compile V=s -j"$(nproc)"
+          mkdir -p ../out
+          find bin -name "$PKG*.apk" -exec cp {} ../out/ \;
+          ls -la ../out
+          test -n "$(ls ../out/*.apk)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-apk
+          path: out/*.apk
+
+  ipk:
+    name: ipk (OpenWrt 24.10 / opkg)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download OpenWrt 24.10 SDK
+        run: |
+          ver=$(curl -fsSL https://downloads.openwrt.org/releases/ | grep -o '24\.10\.[0-9]*' | sort -uV | tail -1)
+          echo "OpenWrt $ver"
+          base="https://downloads.openwrt.org/releases/$ver/targets/x86/64"
+          sdk=$(curl -fsSL "$base/sha256sums" | grep -o 'openwrt-sdk-[^ ]*\.tar\.zst' | head -1)
+          echo "SDK: $sdk"
+          curl -fsSL "$base/$sdk" -o sdk.tar.zst
+          mkdir sdk
+          tar --zstd -xf sdk.tar.zst -C sdk --strip-components=1
+
+      - name: Build package
+        working-directory: sdk
+        run: |
+          ./scripts/feeds update base luci
+          ./scripts/feeds install luci-base
+          cp -r ../$PKG package/
+          make defconfig
+          make package/$PKG/compile V=s -j"$(nproc)"
+          mkdir -p ../out
+          find bin -name "$PKG*.ipk" -exec cp {} ../out/ \;
+          ls -la ../out
+          test -n "$(ls ../out/*.ipk)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-ipk
+          path: out/*.ipk
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [ apk, ipk ]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pkg-*
+          path: out
+          merge-multiple: true
+
+      - name: File names
+        run: |
+          ls -la out
+          echo "APK=$(cd out && ls *.apk | head -1)" >> "$GITHUB_ENV"
+          echo "IPK=$(cd out && ls *.ipk | head -1)" >> "$GITHUB_ENV"
+          # unsigned apk: the signed copy is published in the CoreNet feed
+          mv out/*.apk "out/unsigned-$(cd out && ls *.apk | head -1)"
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/*.ipk
+            out/unsigned-*.apk
+          body: |
+            **Traffic Quota** for LuCI — daily / monthly internet volume per device, slow down or cut off over the limit. English + فارسی.
+
+            ### OpenWrt 25.12+ (apk)
+            Signed package: **[${{ env.APK }}](https://corenetbase.com/luci-theme-corenet/apk/${{ env.APK }})** (from the CoreNet feed).
+            1. System › Administration › Repo Public Keys: paste the CoreNet key below (one time only, not needed if you use the CoreNet theme feed already).
+            2. System › Software › Upload Package…: choose the downloaded `.apk`.
+
+            Or get it, and every update, from the CoreNet feed: add this line to `/etc/apk/repositories.d/customfeeds.list`, then *Update lists…* and install `luci-app-traffic-quota`:
+            ```
+            https://corenetbase.com/luci-theme-corenet/apk/packages.adb
+            ```
+            ```
+            -----BEGIN PUBLIC KEY-----
+            MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEddziHMBCZj3GlDV2RsEBaoz1O2MP
+            QrpFaEhmFk9456QWGmnq9HSk6ECbrauI9sN+2+KPvVDnyKDP75yLtu2lNA==
+            -----END PUBLIC KEY-----
+            ```
+            SSH:
+            ```
+            wget -O /etc/apk/keys/corenet.pem https://corenetbase.com/luci-theme-corenet/apk/corenet.pem
+            echo https://corenetbase.com/luci-theme-corenet/apk/packages.adb >> /etc/apk/repositories.d/customfeeds.list
+            apk update && apk add luci-app-traffic-quota
+            ```
+
+            ### OpenWrt 24.10 (opkg)
+            System › Software › Upload Package…: choose `${{ env.IPK }}` (below). Updates: add `src/gz corenet https://corenetbase.com/luci-theme-corenet/ipk` to `/etc/opkg/customfeeds.conf` and the key `corenet-opkg.pub` from the CoreNet release in System › Administration › Repo Public Keys.
+
+            After install: **Services › Traffic Quota**. Nothing is limited until you add devices.

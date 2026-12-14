@@ -1,0 +1,25 @@
+name: Pages
+
+# Publishes site/ to gh-pages -> https://corenetbase.com/luci-app-traffic-quota/
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'site/**', '.github/workflows/pages.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pages:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: touch site/.nojekyll
+      - uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./site
+          publish_branch: gh-pages
+          keep_files: false

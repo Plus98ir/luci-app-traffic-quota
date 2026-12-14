@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#09090b">
+<meta name="referrer" content="no-referrer">
+<title>Traffic Quota — per-device internet limits for OpenWrt</title>
+<meta name="description" content="Daily and monthly internet volume for every device on your OpenWrt router: slow down or cut off over the limit, live usage per device. LuCI app, English + Persian, free and open source.">
+<meta property="og:title" content="Traffic Quota for OpenWrt">
+<meta property="og:description" content="Daily / monthly internet volume per device. Slow down or cut off over the limit. LuCI app, FA/EN.">
+<meta property="og:image" content="https://corenetbase.com/luci-app-traffic-quota/img/cover.png">
+<link rel="icon" href="img/icon.png">
+<style>
+:root{--gutter:max(50px,3vw)}@media (max-width:640px){:root{--gutter:16px}}
+@font-face{font-family:Vazirmatn;font-weight:400;font-display:swap;src:url(fonts/Vazirmatn-Regular.woff2) format('woff2')}
+@font-face{font-family:Vazirmatn;font-weight:500;font-display:swap;src:url(fonts/Vazirmatn-Medium.woff2) format('woff2')}
+@font-face{font-family:Vazirmatn;font-weight:700;font-display:swap;src:url(fonts/Vazirmatn-Bold.woff2) format('woff2')}
+:root{--bg:#09090b;--panel:#131316;--card:#16161a;--line:#2a2a31;--text:#f1f1f4;--muted:#a1a1aa;--dim:#71717a;--blue:#3b82f6;--green:#22c55e;--amber:#f59e0b;--red:#ef4444}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;background:var(--bg)}
+body{font-family:Vazirmatn,system-ui,"Segoe UI",Tahoma,sans-serif;color:var(--text);font-size:16px;line-height:1.7;
+  background:radial-gradient(1100px 600px at 92% -10%,rgba(59,130,246,.16),transparent 60%),radial-gradient(900px 600px at -10% 45%,rgba(245,158,11,.08),transparent 60%),var(--bg)}
+a{color:inherit}
+code{font-size:.92em;color:#d4d4d8;overflow-wrap:anywhere}
+code,pre{font-family:ui-monospace,Consolas,monospace;direction:ltr;unicode-bidi:isolate}
+main{width:100%;padding:24px var(--gutter)}
+@media (max-width:700px){main{padding:16px var(--gutter)}}
+nav{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:28px}
+.brand{display:flex;align-items:center;gap:12px;white-space:nowrap;text-decoration:none;font-weight:700;font-size:19px}
+.brand img{width:42px;height:42px;border-radius:10px}
+.nr{display:flex;align-items:center;gap:10px}
+.lang{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px}
+.lang button{font:inherit;font-size:13px;font-weight:700;border:0;background:transparent;color:var(--muted);padding:4px 11px;border-radius:7px;cursor:pointer}
+.lang button.on{background:rgba(255,255,255,.1);color:var(--text)}
+.gh{display:inline-flex;align-items:center;gap:7px;font-size:14px;text-decoration:none;color:var(--muted);padding:7px 12px;border:1px solid var(--line);border-radius:10px}
+.gh svg{width:17px;height:17px}
+.hero{display:grid;grid-template-columns:minmax(0,40fr) minmax(0,60fr);gap:48px;align-items:center;min-height:min(calc(100vh - 140px),720px);padding-bottom:30px}
+@media (max-width:1000px){.hero{grid-template-columns:1fr;min-height:0;gap:30px}}
+h1{font-size:clamp(38px,4.4vw,64px);line-height:1.12;font-weight:700;letter-spacing:-.5px}
+h1 span{background:linear-gradient(90deg,var(--blue),var(--green) 55%,var(--amber));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{font-size:clamp(17px,1.3vw,20px);color:var(--muted);margin:18px 0 28px}
+.cta{display:flex;flex-wrap:wrap;gap:12px}
+.btn{display:inline-flex;align-items:center;gap:10px;font:inherit;font-size:16px;font-weight:700;text-decoration:none;border-radius:14px;padding:14px 22px;border:1px solid var(--line);background:var(--panel);color:var(--text);cursor:pointer}
+.btn svg{width:20px;height:20px}
+.btn.primary{background:linear-gradient(135deg,var(--blue),#2563eb);border:0;color:#fff;box-shadow:0 10px 30px rgba(59,130,246,.3)}
+.ver{font-size:.8em;opacity:.8;font-weight:500;direction:ltr;unicode-bidi:isolate}
+.small{font-size:13.5px;color:var(--dim);margin-top:14px}
+.shot{width:100%;border-radius:16px;border:1px solid var(--line);box-shadow:0 30px 80px rgba(0,0,0,.6);display:block}
+section{margin-top:70px}
+h2{font-size:clamp(26px,2.3vw,34px);margin-bottom:8px}
+.sub{color:var(--muted);margin-bottom:26px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px}
+.f{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
+.f .ic{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:rgba(59,130,246,.13);color:#7aa7ff;margin-bottom:12px}
+.f .ic svg{width:22px;height:22px}
+.f h3{font-size:17px;margin-bottom:4px}
+.f p{color:var(--muted);font-size:14.5px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;counter-reset:s}
+.st{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;min-width:0}
+.st::before{counter-increment:s;content:counter(s);width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:700;background:linear-gradient(135deg,var(--blue),var(--green));color:#fff;margin-bottom:12px}
+.st h3{font-size:17px;margin-bottom:4px}.st p{color:var(--muted);font-size:14.5px}
+pre{background:#0d0d10;border:1px solid var(--line);border-radius:12px;padding:32px 14px 12px;margin-top:10px;font-size:12.5px;line-height:1.55;overflow-x:auto;white-space:pre;text-align:left;color:#d4d4d8;position:relative}
+.cp{position:absolute;top:6px;right:6px;direction:ltr;font:inherit;font-size:11.5px;border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:7px;padding:2px 8px;cursor:pointer}
+.tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+.tabs button{font:inherit;font-size:14px;font-weight:700;border:1px solid var(--line);background:var(--panel);color:var(--muted);padding:8px 16px;border-radius:10px;cursor:pointer}
+.tabs button.on{background:rgba(59,130,246,.15);border-color:rgba(59,130,246,.5);color:var(--text)}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px;align-items:center}
+@media (max-width:900px){.split{grid-template-columns:1fr}}
+ul.chk{list-style:none;display:grid;gap:12px}
+ul.chk li{padding-inline-start:30px;position:relative;color:var(--muted)}
+ul.chk li b{color:var(--text);font-weight:500}
+ul.chk li::before{content:"";position:absolute;inset-inline-start:0;top:6px;width:18px;height:18px;border-radius:6px;background:rgba(34,197,94,.16) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2322c55e' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5 9-10'/%3E%3C/svg%3E") center/13px no-repeat}
+.faq{display:grid;gap:12px}
+.faq details{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 20px}
+.faq summary{cursor:pointer;font-weight:500}
+.faq p{color:var(--muted);font-size:14.5px;margin-top:8px}
+.dl{margin-top:70px;background:linear-gradient(135deg,rgba(59,130,246,.14),rgba(34,197,94,.08));border:1px solid var(--line);border-radius:24px;padding:36px;display:flex;flex-wrap:wrap;gap:24px;align-items:center;justify-content:space-between}
+footer{margin-top:40px;padding:24px 0 10px;border-top:1px solid var(--line);color:var(--dim);font-size:14px;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between}
+footer a{color:var(--muted);text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+  <nav>
+    <a class="brand" href="./"><img src="img/icon.png" alt="">Traffic Quota</a>
+    <div class="nr">
+      <div class="lang" id="lang"><button data-l="fa">فا</button><button data-l="en">EN</button></div>
+      <a class="gh" href="https://github.com/Plus98ir/luci-app-traffic-quota" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5Z"/></svg>GitHub</a>
+    </div>
+  </nav>
+
+  <div class="hero">
+    <div>
+      <h1 data-i="h1"></h1>
+      <p class="lead" data-i="lead"></p>
+      <div class="cta">
+        <a class="btn primary" href="#install"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg><span data-i="install"></span></a>
+        <a class="btn" href="https://github.com/Plus98ir/luci-app-traffic-quota/releases/latest" target="_blank" rel="noopener"><span data-i="rel"></span> <span class="ver" id="ver"></span></a>
+      </div>
+      <p class="small" data-i="req"></p>
+    </div>
+    <img class="shot" data-src-en="img/usage-en.png" data-src-fa="img/usage-fa.png" alt="Traffic Quota">
+  </div>
+
+  <section>
+    <h2 data-i="fTitle"></h2>
+    <p class="sub" data-i="fSub"></p>
+    <div class="grid" id="feat"></div>
+  </section>
+
+  <section id="install">
+    <h2 data-i="iTitle"></h2>
+    <p class="sub" data-i="iSub"></p>
+    <div class="tabs" id="tabs"><button data-t="apk">OpenWrt 25.12+ (apk)</button><button data-t="ipk">OpenWrt 24.10 (opkg)</button><button data-t="ssh">SSH</button></div>
+    <div class="steps" id="steps"></div>
+  </section>
+
+  <section>
+    <div class="split">
+      <div>
+        <h2 data-i="uTitle"></h2>
+        <p class="sub" data-i="uSub"></p>
+        <ul class="chk" id="use"></ul>
+      </div>
+      <img class="shot" src="img/settings-en.png" alt="Settings">
+    </div>
+  </section>
+
+  <section>
+    <h2 data-i="qTitle"></h2>
+    <div class="faq" id="faq"></div>
+  </section>
+
+  <div class="dl">
+    <div><h2 data-i="dlTitle" style="margin:0"></h2><p class="sub" data-i="dlSub" style="margin:4px 0 0"></p></div>
+    <div class="cta">
+      <a class="btn primary" href="#install"><span data-i="install"></span></a>
+      <a class="btn" href="https://github.com/Plus98ir/luci-theme-corenet" target="_blank" rel="noopener" data-i="theme"></a>
+    </div>
+  </div>
+
+  <footer>
+    <span data-i="foot"></span>
+    <span><a href="https://corenetbase.com/">corenetbase.com</a> · <a href="https://corenetbase.com/#support" data-i="support"></a></span>
+  </footer>
+</main>
+
+<script>
+var KEY = '-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEddziHMBCZj3GlDV2RsEBaoz1O2MP\nQrpFaEhmFk9456QWGmnq9HSk6ECbrauI9sN+2+KPvVDnyKDP75yLtu2lNA==\n-----END PUBLIC KEY-----';
+var OKEY = 'untrusted comment: CoreNet opkg feed key\nRWQTjd/GSrhfyNPEfnD9ixBDZUAsrAzQVdB0AIdxKXO+HsR3HBTT2Hxm';
+var FEED = 'https://corenetbase.com/luci-theme-corenet/apk/packages.adb';
+var OFEED = 'src/gz corenet https://corenetbase.com/luci-theme-corenet/ipk';
+var SSH_APK = 'wget -O /etc/apk/keys/corenet.pem https://corenetbase.com/luci-theme-corenet/apk/corenet.pem\necho ' + FEED + ' >> /etc/apk/repositories.d/customfeeds.list\napk update && apk add luci-app-traffic-quota';
+var SSH_IPK = 'wget -O /tmp/corenet-opkg.pub https://corenetbase.com/luci-theme-corenet/ipk/corenet-opkg.pub\nopkg-key add /tmp/corenet-opkg.pub\necho \'' + OFEED + '\' >> /etc/opkg/customfeeds.conf\nopkg update && opkg install luci-app-traffic-quota';
+var IC = {
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+  slow: '<path d="M12 21a9 9 0 1 1 9-9"/><path d="M12 12 8 8"/><path d="M16 19h6"/>',
+  tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  lang: '<path d="M4 5h8M8 3v2m3 0c-1 5-4 8-7 9m2-5c1 2 3 4 6 5"/><path d="m13 21 4-9 4 9m-7-3h6"/>',
+  light: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'
+};
+var T = {
+  en: {
+    title: 'Traffic Quota — per-device internet limits for OpenWrt',
+    h1: 'Give every device its own <span>internet quota</span>',
+    lead: 'Traffic Quota is a LuCI app for OpenWrt routers. Set a daily and a monthly volume for each phone, tablet or TV. Over the limit it is slowed down or cut off until the next day — and you see live who used how much.',
+    install: 'Install', rel: 'Release',
+    req: 'Free and open source · OpenWrt 25.12+ (apk) and 24.10 (ipk) · every router model · English + Persian',
+    fTitle: 'What it does', fSub: 'Everything is set in the router\'s web panel, no app on the phones.',
+    feat: [
+      ['chart', 'Live usage', 'Today, this month and in total for every device, with progress bars. A dashboard shows the whole home and who uses the most.'],
+      ['sliders', 'Limits per device', 'Daily and monthly GB for each device, or one default for all. Untick “Limit” to only count a device.'],
+      ['slow', 'Slow down or cut off', 'Over the quota the device drops to 512 kbit/s (your choice) — enough for messages, not for video — or is blocked, until the day or month starts again.'],
+      ['tag', 'By MAC address', 'Devices are matched by MAC; their IPv4 and IPv6 addresses are found automatically. Pick them by name from the client list.'],
+      ['globe', 'IPv4 + IPv6', 'Both are counted. Traffic between devices inside the home is not counted.'],
+      ['clock', 'Your time zone', 'The day starts at 00:00 of the router\'s time zone or one you pick. Usage is saved and survives a reboot.'],
+      ['lang', 'English + Persian', 'Every option has a short “?” help. Persian is right-to-left with Persian digits.'],
+      ['light', 'Light', 'About 40 KB: one nftables table and a small ucode service. Nothing else to install.']
+    ],
+    iTitle: 'Install', iSub: 'The package is in the signed CoreNet feed, so updates appear in System › Software.',
+    steps: {
+      apk: [
+        ['Add the key', 'System › Administration › Repo Public Keys — paste this once (skip it if you use the CoreNet theme feed already):', KEY],
+        ['Add the feed', 'Add this line to <code>/etc/apk/repositories.d/customfeeds.list</code>:', FEED],
+        ['Install', 'System › Software › Update lists…, search <code>luci-app-traffic-quota</code> and press Install. Then open Services › Traffic Quota.', '']
+      ],
+      ipk: [
+        ['Install the .ipk', 'Download the .ipk from the Releases page and use System › Software › Upload Package…', ''],
+        ['Updates: add the key', 'System › Administration › Repo Public Keys:', OKEY],
+        ['Updates: add the feed', 'Add this line to <code>/etc/opkg/customfeeds.conf</code>:', OFEED]
+      ],
+      ssh: [
+        ['OpenWrt 25.12+', 'Run on the router:', SSH_APK],
+        ['OpenWrt 24.10', 'Run on the router:', SSH_IPK]
+      ]
+    },
+    uTitle: 'How to use', uSub: 'Three steps in Services › Traffic Quota.',
+    use: [
+      '<b>Settings</b> — default daily / monthly GB, slow down or cut off, the slow speed and the time zone.',
+      '<b>Devices</b> — Add, name it and pick its MAC. Phones with a private Wi-Fi MAC can have one for 2.4 GHz and one for 5 GHz: add both.',
+      '<b>Save & Apply</b> — the table on top shows the usage live. Reset gives a device a fresh start.',
+      '<b>Limit vs. After limit</b> — “Limit” says whether a device has a quota at all; “After limit” says what happens when it is used up.'
+    ],
+    qTitle: 'Questions',
+    faq: [
+      ['The numbers are much lower than real usage', 'Turn off Software / Hardware flow offloading in Network › Firewall. Offloaded connections skip the counters. The page shows a warning while it is on.'],
+      ['Does it need the CoreNet theme?', 'No, it works with every LuCI theme. It only looks best with CoreNet.'],
+      ['Is anything limited right after install?', 'No. Only the devices you add are limited, unless you turn on “Limit devices not in the list”.'],
+      ['What if the router loses power?', 'Usage is written to flash every 15 minutes, on day change and on shutdown, so at most 15 minutes are lost.'],
+      ['Will it match my ISP\'s numbers?', 'Close, but not exactly: the router counts what passes through it, the ISP counts on its side.']
+    ],
+    dlTitle: 'Ready?', dlSub: 'Free, open source, no ads.', theme: 'CoreNet theme',
+    foot: 'Traffic Quota — open source by PLUS98IR', support: '☕ Support'
+  },
+  fa: {
+    title: 'سهمیه ترافیک — سقف اینترنت هر دستگاه برای OpenWrt',
+    h1: 'به هر دستگاه <span>سهمیه‌ی اینترنت</span> خودش را بدهید',
+    lead: 'سهمیه ترافیک یک برنامه‌ی LuCI برای روترهای OpenWrt است. برای هر گوشی، تبلت یا تلویزیون یک حجم روزانه و ماهانه بگذارید. بعد از سقف تا روز بعد کند یا قطع می‌شود — و زنده می‌بینید چه کسی چقدر مصرف کرده.',
+    install: 'نصب', rel: 'دانلود',
+    req: 'رایگان و متن‌باز · OpenWrt 25.12 به بعد (apk) و 24.10 (ipk) · همه‌ی مدل‌های روتر · فارسی و انگلیسی',
+    fTitle: 'چه کار می‌کند', fSub: 'همه‌چیز در پنل وب روتر تنظیم می‌شود، بدون نصب برنامه روی گوشی‌ها.',
+    feat: [
+      ['chart', 'مصرف زنده', 'مصرف امروز، این ماه و کل هر دستگاه با نوار پیشرفت. داشبورد، کل خانه و پرمصرف‌ترین دستگاه را نشان می‌دهد.'],
+      ['sliders', 'سقف برای هر دستگاه', 'گیگ روزانه و ماهانه برای هر دستگاه، یا یک پیش‌فرض برای همه. با برداشتن تیک «سقف» دستگاه فقط شمرده می‌شود.'],
+      ['slow', 'کند یا قطع', 'بعد از سقف، سرعت دستگاه به ۵۱۲ کیلوبیت (قابل تنظیم) می‌رسد — برای پیام‌رسان کافی، برای ویدیو نه — یا کاملاً قطع می‌شود، تا روز یا ماه بعد.'],
+      ['tag', 'با آدرس MAC', 'دستگاه‌ها با MAC شناخته می‌شوند و IPv4 و IPv6 آن‌ها خودکار پیدا می‌شود. با اسم از فهرست کلاینت‌ها انتخابشان کنید.'],
+      ['globe', 'IPv4 و IPv6', 'هر دو شمرده می‌شوند. ترافیک بین دستگاه‌های داخل خانه حساب نمی‌شود.'],
+      ['clock', 'منطقه‌ی زمانی شما', 'روز ساعت ۰۰:۰۰ منطقه‌ی زمانی روتر یا هر منطقه‌ای که انتخاب کنید شروع می‌شود. مصرف ذخیره می‌شود و با ری‌استارت پاک نمی‌شود.'],
+      ['lang', 'فارسی و انگلیسی', 'هر گزینه یک راهنمای کوتاه «؟» دارد. فارسی راست‌به‌چپ و با عدد فارسی است.'],
+      ['light', 'سبک', 'حدود ۴۰ کیلوبایت: یک جدول nftables و یک سرویس کوچک ucode. چیز دیگری لازم نیست.']
+    ],
+    iTitle: 'نصب', iSub: 'پکیج در فید امضاشده‌ی CoreNet است، پس آپدیت‌ها در System › Software دیده می‌شوند.',
+    steps: {
+      apk: [
+        ['کلید را اضافه کنید', 'System › Administration › Repo Public Keys — این را یک بار وارد کنید (اگر فید تم CoreNet را دارید لازم نیست):', KEY],
+        ['فید را اضافه کنید', 'این خط را به فایل <code>/etc/apk/repositories.d/customfeeds.list</code> اضافه کنید:', FEED],
+        ['نصب', 'در System › Software دکمه‌ی Update lists… را بزنید، <code>luci-app-traffic-quota</code> را جست‌وجو و Install کنید. بعد به Services › Traffic Quota بروید.', '']
+      ],
+      ipk: [
+        ['نصب فایل ipk', 'فایل .ipk را از صفحه‌ی Releases بگیرید و در System › Software › Upload Package… نصب کنید.', ''],
+        ['آپدیت: کلید', 'System › Administration › Repo Public Keys:', OKEY],
+        ['آپدیت: فید', 'این خط را به <code>/etc/opkg/customfeeds.conf</code> اضافه کنید:', OFEED]
+      ],
+      ssh: [
+        ['OpenWrt 25.12+', 'روی روتر اجرا کنید:', SSH_APK],
+        ['OpenWrt 24.10', 'روی روتر اجرا کنید:', SSH_IPK]
+      ]
+    },
+    uTitle: 'طرز استفاده', uSub: 'سه مرحله در Services › Traffic Quota.',
+    use: [
+      '<b>تنظیمات</b> — گیگ روزانه و ماهانه‌ی پیش‌فرض، کند یا قطع، سرعت حالت کند و منطقه‌ی زمانی.',
+      '<b>دستگاه‌ها</b> — Add، یک اسم بدهید و MAC را انتخاب کنید. گوشی‌هایی که MAC خصوصی دارند برای ۲.۴ و ۵ گیگ دو MAC دارند: هر دو را بگذارید.',
+      '<b>Save & Apply</b> — جدول بالا مصرف را زنده نشان می‌دهد. «صفر کن» مصرف دستگاه را از نو شروع می‌کند.',
+      '<b>فرق «سقف» و «بعد از سقف»</b> — «سقف» یعنی اصلاً سهمیه دارد یا نه؛ «بعد از سقف» یعنی وقتی تمام شد چه شود.'
+    ],
+    qTitle: 'سؤال‌ها',
+    faq: [
+      ['عددها خیلی کمتر از مصرف واقعی است', 'در Network › Firewall گزینه‌ی Software / Hardware flow offloading را خاموش کنید. اتصال‌های offload شده از شمارنده رد نمی‌شوند. تا روشن است صفحه هشدار می‌دهد.'],
+      ['تم CoreNet لازم است؟', 'نه، با همه‌ی تم‌های LuCI کار می‌کند. فقط با CoreNet بهترین ظاهر را دارد.'],
+      ['بعد از نصب چیزی محدود می‌شود؟', 'نه. فقط دستگاه‌هایی که اضافه می‌کنید محدود می‌شوند، مگر «دستگاه‌های خارج از لیست هم سقف داشته باشند» را روشن کنید.'],
+      ['اگر برق روتر برود؟', 'مصرف هر ۱۵ دقیقه، موقع عوض شدن روز و موقع خاموش شدن ذخیره می‌شود؛ حداکثر ۱۵ دقیقه از دست می‌رود.'],
+      ['با عدد اپراتور یکی است؟', 'نزدیک است ولی دقیقاً نه: روتر آنچه از خودش رد می‌شود را می‌شمارد و اپراتور در سمت خودش.']
+    ],
+    dlTitle: 'آماده‌اید؟', dlSub: 'رایگان، متن‌باز، بدون تبلیغ.', theme: 'تم CoreNet',
+    foot: 'سهمیه ترافیک — متن‌باز از PLUS98IR', support: '☕ حمایت'
+  }
+};
+var lang, tab = 'apk';
+lang = (location.search.match(/[?&]lang=(fa|en)/) || [])[1];
+try { if (!lang) lang = localStorage.getItem('tquota.site.lang'); } catch (e) {}
+if (!lang) lang = (navigator.language || '').indexOf('fa') === 0 ? 'fa' : 'en';
+function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+function svg(p) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + p + '</svg>'; }
+function steps() {
+  var L = T[lang];
+  document.getElementById('steps').innerHTML = L.steps[tab].map(function (s) {
+    return '<div class="st"><h3>' + s[0] + '</h3><p>' + s[1] + '</p>' + (s[2] ? '<pre><button class="cp">' + (lang === 'fa' ? 'کپی' : 'Copy') + '</button>' + esc(s[2]) + '</pre>' : '') + '</div>';
+  }).join('');
+  document.querySelectorAll('#tabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.t === tab); });
+}
+function apply() {
+  var L = T[lang];
+  document.documentElement.lang = lang; document.documentElement.dir = lang === 'fa' ? 'rtl' : 'ltr';
+  document.title = L.title;
+  document.querySelectorAll('[data-i]').forEach(function (el) { el.innerHTML = L[el.dataset.i]; });
+  document.querySelectorAll('[data-src-' + lang + ']').forEach(function (el) { el.src = el.getAttribute('data-src-' + lang); });
+  document.getElementById('feat').innerHTML = L.feat.map(function (f) { return '<div class="f"><div class="ic">' + svg(IC[f[0]]) + '</div><h3>' + f[1] + '</h3><p>' + f[2] + '</p></div>'; }).join('');
+  document.getElementById('use').innerHTML = L.use.map(function (s) { return '<li>' + s + '</li>'; }).join('');
+  document.getElementById('faq').innerHTML = L.faq.map(function (q) { return '<details><summary>' + q[0] + '</summary><p>' + q[1] + '</p></details>'; }).join('');
+  document.querySelectorAll('#lang button').forEach(function (b) { b.classList.toggle('on', b.dataset.l === lang); });
+  steps();
+}
+document.getElementById('lang').onclick = function (e) {
+  var b = e.target.closest('button'); if (!b) return;
+  lang = b.dataset.l; try { localStorage.setItem('tquota.site.lang', lang); } catch (x) {}
+  apply();
+};
+document.getElementById('tabs').onclick = function (e) {
+  var b = e.target.closest('button'); if (!b) return;
+  tab = b.dataset.t; steps();
+};
+document.getElementById('steps').onclick = function (e) {
+  var b = e.target.closest('.cp'); if (!b) return;
+  var t = b.parentNode.textContent.slice(b.textContent.length);
+  navigator.clipboard.writeText(t).then(function () { b.textContent = '✓'; });
+};
+apply();
+fetch('https://api.github.com/repos/Plus98ir/luci-app-traffic-quota/releases/latest').then(function (r) { return r.json(); }).then(function (j) {
+  if (j && j.tag_name) document.getElementById('ver').textContent = j.tag_name;
+}).catch(function () {});
+</script>
+<script data-goatcounter="https://plus98.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+<script src="https://corenetbase.com/support.js" defer></script>
+</body>
+</html>
